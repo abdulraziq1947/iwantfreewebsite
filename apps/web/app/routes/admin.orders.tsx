@@ -7,7 +7,8 @@ import { listAdminOrders } from "../lib/admin-ops.server";
 import {
   canDeletePendingOrder,
   canRemindPendingOrder,
-  deleteUnpaidPendingOrder,
+  deletePendingOrder,
+  isUnpaidFunnelStatus,
   sendPendingOrderReminder,
 } from "../lib/admin-orders.server";
 import { clientIpFromRequest } from "../lib/audit-log.server";
@@ -72,7 +73,7 @@ export async function action({ request, context }: Route.ActionArgs) {
   }
 
   if (intent === "delete") {
-    const result = await deleteUnpaidPendingOrder({
+    const result = await deletePendingOrder({
       db,
       env,
       actorUserId: staff.userId,
@@ -108,18 +109,20 @@ export default function AdminOrdersPage({
   const [params] = useSearchParams();
   const filter = parseFilter(params.get("filter"));
   const orders = loaderData.orders.filter((o) => {
-    if (filter === "funnel") return o.canDelete;
+    if (filter === "funnel") return isUnpaidFunnelStatus(o.status);
     if (filter === "paid") return o.status === "paid";
     return true;
   });
-  const funnelCount = loaderData.orders.filter((o) => o.canDelete).length;
+  const funnelCount = loaderData.orders.filter((o) =>
+    isUnpaidFunnelStatus(o.status),
+  ).length;
 
   return (
     <div className="adm-page">
       <AdminPageHeader
         kicker="Funnel"
         title="Orders"
-        lead="Pending and paid checkout orders from the get-started funnel. Remind people who have not paid yet, or delete unfinished drafts."
+        lead="Pending and paid checkout orders from the get-started funnel. Remind people who have not paid yet, or delete an order. Deleting a paid order removes the record only — the client account stays."
         aside={<AdminCount value={loaderData.orders.length} label="total" />}
       />
 
@@ -245,11 +248,11 @@ export default function AdminOrdersPage({
                               method="post"
                               onSubmit={(event) => {
                                 const who = o.tradingName || o.email || o.id;
-                                if (
-                                  !window.confirm(
-                                    `Delete the unfinished order for ${who}? This cannot be undone.`,
-                                  )
-                                ) {
+                                const message =
+                                  o.status === "paid"
+                                    ? `Delete the paid order record for ${who}? The client account and files stay. This cannot be undone.`
+                                    : `Delete the unfinished order for ${who}? This cannot be undone.`;
+                                if (!window.confirm(message)) {
                                   event.preventDefault();
                                 }
                               }}
@@ -260,7 +263,7 @@ export default function AdminOrdersPage({
                                 type="submit"
                                 className="adm-btn adm-btn--sm adm-btn--danger"
                                 disabled={busy}
-                                aria-label={`Delete unfinished order for ${o.tradingName || o.email || o.id}`}
+                                aria-label={`Delete order for ${o.tradingName || o.email || o.id}`}
                               >
                                 Delete
                               </button>

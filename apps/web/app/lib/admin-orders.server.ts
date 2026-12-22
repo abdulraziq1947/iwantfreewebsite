@@ -38,28 +38,18 @@ export function isOrderReminderRateLimited(
   return nowMs - reminderSentAt.getTime() < ORDER_REMINDER_RATE_LIMIT_MS;
 }
 
-export function canDeletePendingOrder(order: {
+export function canDeletePendingOrder(_order: {
   status: string;
   organisationId: string | null;
-}): { ok: true } | { ok: false; error: string } {
-  if (order.status === "paid") {
-    return {
-      ok: false,
-      error:
-        "Paid orders cannot be deleted here. Delete the client record instead if you need to remove the account.",
-    };
-  }
-  if (order.organisationId) {
-    return {
-      ok: false,
-      error:
-        "This order is linked to a client. Delete the client if you need to remove it.",
-    };
-  }
-  if (!isUnpaidFunnelStatus(order.status)) {
-    return { ok: false, error: "This order cannot be deleted." };
-  }
+}): { ok: true } {
   return { ok: true };
+}
+
+export function orderDeleteRemovesUploads(order: {
+  status: string;
+  organisationId: string | null;
+}): boolean {
+  return isUnpaidFunnelStatus(order.status) && !order.organisationId;
 }
 
 export function canRemindPendingOrder(order: {
@@ -67,15 +57,21 @@ export function canRemindPendingOrder(order: {
   organisationId: string | null;
   email: string | null;
 }): { ok: true } | { ok: false; error: string } {
-  const deletable = canDeletePendingOrder(order);
-  if (!deletable.ok) {
-    if (order.status === "paid") {
-      return {
-        ok: false,
-        error: "This order is already paid. Use the activation email if they still need to log in.",
-      };
-    }
-    return deletable;
+  if (order.status === "paid") {
+    return {
+      ok: false,
+      error:
+        "This order is already paid. Use the activation email if they still need to log in.",
+    };
+  }
+  if (order.organisationId) {
+    return {
+      ok: false,
+      error: "This order is linked to a client.",
+    };
+  }
+  if (!isUnpaidFunnelStatus(order.status)) {
+    return { ok: false, error: "A reminder cannot be sent for this order." };
   }
   if (!order.email?.includes("@")) {
     return {
@@ -187,7 +183,7 @@ export function renderOrderReminderEmail(options: {
   return { subject, html, text };
 }
 
-export async function deleteUnpaidPendingOrder(options: {
+export async function deletePendingOrder(options: {
   db: Db;
   env: Env;
   actorUserId: string;
@@ -201,18 +197,18 @@ export async function deleteUnpaidPendingOrder(options: {
     .get();
   if (!order) return { ok: false, error: "Order not found." };
 
-  const allowed = canDeletePendingOrder(order);
-  if (!allowed.ok) return allowed;
-
-  const uploads = await options.db
-    .select()
-    .from(customerUploads)
-    .where(eq(customerUploads.pendingOrderId, order.id))
-    .all();
+  const purgeUploads = orderDeleteRemovesUploads(order);
+  const uploads = purgeUploads
+    ? await options.db
+        .select()
+        .from(customerUploads)
+        .where(eq(customerUploads.pendingOrderId, order.id))
+        .all()
+    : [];
 
   await writeAuditLog(options.db, {
     actorUserId: options.actorUserId,
-    organisationId: null,
+    organisationId: order.organisationId,
     action: "order.deleted",
     entityType: "pending_orders",
     entityId: order.id,
@@ -220,31 +216,35 @@ export async function deleteUnpaidPendingOrder(options: {
       status: order.status,
       email: order.email,
       tradingName: order.tradingName,
+      organisationId: order.organisationId,
+      purgedUploads: purgeUploads,
       uploadCount: uploads.length,
     },
     ip: options.ip,
   });
 
-  const bucket = getCustomerUploadsBucket(options.env);
-  if (bucket) {
-    for (const upload of uploads) {
-      try {
-        await bucket.delete(upload.r2Key);
-      } catch (error) {
-        log("warn", "order_delete_r2_failed", {
-          orderId: order.id,
-          uploadId: upload.id,
-          error: error instanceof Error ? error.message : "unknown",
-        });
+  if (purgeUploads) {
+    const bucket = getCustomerUploadsBucket(options.env);
+    if (bucket) {
+      for (const upload of uploads) {
+        try {
+          await bucket.delete(upload.r2Key);
+        } catch (error) {
+          log("warn", "order_delete_r2_failed", {
+            orderId: order.id,
+            uploadId: upload.id,
+            error: error instanceof Error ? error.message : "unknown",
+          });
+        }
       }
+    }
+    if (uploads.length > 0) {
+      await options.db
+        .delete(customerUploads)
+        .where(eq(customerUploads.pendingOrderId, order.id));
     }
   }
 
-  if (uploads.length > 0) {
-    await options.db
-      .delete(customerUploads)
-      .where(eq(customerUploads.pendingOrderId, order.id));
-  }
   await options.db
     .delete(uploadSessions)
     .where(eq(uploadSessions.pendingOrderId, order.id));
@@ -252,14 +252,18 @@ export async function deleteUnpaidPendingOrder(options: {
     .delete(pendingOrders)
     .where(eq(pendingOrders.id, order.id));
 
-  log("info", "unpaid_order_deleted", {
+  log("info", "order_deleted", {
     orderId: order.id,
+    status: order.status,
     actorUserId: options.actorUserId,
   });
 
   const label = order.tradingName || order.email || order.id;
   return { ok: true, label };
 }
+
+/** @deprecated Use deletePendingOrder — paid and unpaid rows are both removable. */
+export const deleteUnpaidPendingOrder = deletePendingOrder;
 
 export async function sendPendingOrderReminder(options: {
   db: Db;
