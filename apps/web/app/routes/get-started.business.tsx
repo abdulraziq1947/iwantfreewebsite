@@ -1,4 +1,4 @@
-import { Form, redirect, useNavigation, data } from "react-router";
+import { Form, redirect, useNavigation } from "react-router";
 import { createDb } from "@iwfw/db";
 import { QuestionnaireField } from "../components/questionnaire-field";
 import {
@@ -10,8 +10,8 @@ import {
 } from "../components/start-funnel";
 import { getEnv } from "../lib/env.server";
 import {
-  getOrCreateDraftOrder,
   orderQuestionnaire,
+  requireDraftOrder,
   saveQuestionnaireProgress,
 } from "../lib/pending-order.server";
 import { validateQuestionnaireStep } from "../lib/order-questionnaire";
@@ -24,20 +24,17 @@ export function meta(_args: Route.MetaArgs) {
 
 export async function loader({ request, context }: Route.LoaderArgs) {
   const db = createDb(getEnv(context).DB);
-  const { order, setCookie } = await getOrCreateDraftOrder(db, request);
+  const { order } = await requireDraftOrder(db, request);
   const q = orderQuestionnaire(order);
   if (!q.contact.email.trim()) {
     throw redirect("/get-started/personal");
   }
-  return data(
-    { data: q },
-    setCookie ? { headers: { "Set-Cookie": setCookie } } : undefined,
-  );
+  return { data: q };
 }
 
 export async function action({ request, context }: Route.ActionArgs) {
   const db = createDb(getEnv(context).DB);
-  const { order } = await getOrCreateDraftOrder(db, request);
+  const { order } = await requireDraftOrder(db, request);
   const form = await request.formData();
   const intent = String(form.get("intent") ?? "next");
   const current = orderQuestionnaire(order);

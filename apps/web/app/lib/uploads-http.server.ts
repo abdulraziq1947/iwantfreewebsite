@@ -2,7 +2,7 @@ import { createAuth, loadAuthContext } from "@iwfw/auth";
 import { parseWorkerEnv } from "@iwfw/config";
 import { createDb, customerUploads, eq } from "@iwfw/db";
 import { log } from "./logger";
-import { getOrCreateDraftOrder } from "./pending-order.server";
+import { getExistingDraftOrder } from "./pending-order.server";
 import {
   assertUploadRateLimit,
   cleanupAbandonedUploads,
@@ -88,7 +88,13 @@ export async function handleUploadsApiRequest(
         { status: 503 },
       );
     }
-    const { order, setCookie } = await getOrCreateDraftOrder(db, request);
+    const order = await getExistingDraftOrder(db, request);
+    if (!order) {
+      return json(
+        { error: "Start your order with your name, email and phone first." },
+        { status: 409 },
+      );
+    }
     const rate = await assertUploadRateLimit(db, `order:${order.id}`);
     if (!rate.ok) return json({ error: rate.error }, { status: rate.status });
 
@@ -97,7 +103,6 @@ export async function handleUploadsApiRequest(
       pendingOrderId: order.id,
     });
     const headers = new Headers({ "Content-Type": "application/json" });
-    if (setCookie) headers.append("Set-Cookie", setCookie);
     headers.append(
       "Set-Cookie",
       uploadSessionCookieHeader(
