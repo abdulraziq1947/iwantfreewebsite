@@ -46,6 +46,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
       ...o,
       canDelete: canDeletePendingOrder(o).ok,
       canRemind: canRemindPendingOrder(o).ok,
+      isUnpaidFunnel: isUnpaidFunnelStatus(o.status),
     })),
   };
 }
@@ -109,13 +110,11 @@ export default function AdminOrdersPage({
   const [params] = useSearchParams();
   const filter = parseFilter(params.get("filter"));
   const orders = loaderData.orders.filter((o) => {
-    if (filter === "funnel") return isUnpaidFunnelStatus(o.status);
+    if (filter === "funnel") return o.isUnpaidFunnel;
     if (filter === "paid") return o.status === "paid";
     return true;
   });
-  const funnelCount = loaderData.orders.filter((o) =>
-    isUnpaidFunnelStatus(o.status),
-  ).length;
+  const funnelCount = loaderData.orders.filter((o) => o.isUnpaidFunnel).length;
 
   return (
     <div className="adm-page">
