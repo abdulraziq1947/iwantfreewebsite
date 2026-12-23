@@ -9,11 +9,15 @@ import {
 } from "../components/start-funnel";
 import { getEnv } from "../lib/env.server";
 import {
-  getOrCreateDraftOrder,
+  createDraftOrder,
+  getExistingDraftOrder,
   orderQuestionnaire,
   saveQuestionnaireProgress,
 } from "../lib/pending-order.server";
-import { validateQuestionnaireStep } from "../lib/order-questionnaire";
+import {
+  emptyQuestionnaire,
+  validateQuestionnaireStep,
+} from "../lib/order-questionnaire";
 import { readPersonalForm } from "../lib/questionnaire-form.server";
 import type { Route } from "./+types/get-started.personal";
 
@@ -24,43 +28,51 @@ export function meta(_args: Route.MetaArgs) {
 export async function loader({ request, context }: Route.LoaderArgs) {
   const db = createDb(getEnv(context).DB);
   const forceNew = new URL(request.url).searchParams.get("new") === "1";
-  const { order, setCookie } = await getOrCreateDraftOrder(db, request, {
-    forceNew,
-  });
-  return data(
-    { data: orderQuestionnaire(order), addingSite: forceNew },
-    setCookie ? { headers: { "Set-Cookie": setCookie } } : undefined,
-  );
+  const order = forceNew ? null : await getExistingDraftOrder(db, request);
+  return {
+    data: order ? orderQuestionnaire(order) : emptyQuestionnaire(),
+    addingSite: forceNew,
+  };
 }
 
 export async function action({ request, context }: Route.ActionArgs) {
   const db = createDb(getEnv(context).DB);
-  const { order } = await getOrCreateDraftOrder(db, request);
+  const forceNew = new URL(request.url).searchParams.get("new") === "1";
+  const existing = forceNew ? null : await getExistingDraftOrder(db, request);
   const form = await request.formData();
   const intent = String(form.get("intent") ?? "next");
-  const current = orderQuestionnaire(order);
+  const current = existing
+    ? orderQuestionnaire(existing)
+    : emptyQuestionnaire();
   const nextData = readPersonalForm(form, current);
-
-  if (intent === "save") {
-    await saveQuestionnaireProgress({
-      db,
-      orderId: order.id,
-      data: nextData,
-      step: 0,
-    });
-    return { ok: true, saved: true, data: nextData };
-  }
 
   const error = validateQuestionnaireStep(0, nextData);
   if (error) return { error, data: nextData };
 
+  let order = existing;
+  let setCookie: string | undefined;
+  if (!order) {
+    const created = await createDraftOrder(db);
+    order = created.order;
+    setCookie = created.setCookie;
+  }
+
+  const step = intent === "save" ? 0 : 1;
   await saveQuestionnaireProgress({
     db,
     orderId: order.id,
     data: nextData,
-    step: 1,
+    step,
   });
-  throw redirect("/get-started/business");
+
+  const cookieInit = setCookie
+    ? { headers: { "Set-Cookie": setCookie } }
+    : undefined;
+
+  if (intent === "save") {
+    return data({ ok: true, saved: true, data: nextData }, cookieInit);
+  }
+  throw redirect("/get-started/business", cookieInit);
 }
 
 /** Which field each step-0 validation message belongs to. */

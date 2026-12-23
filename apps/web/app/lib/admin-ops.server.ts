@@ -31,6 +31,7 @@ import {
 } from "./customer-progress";
 import { categoryLabel, isUploadCategory } from "./image-sniff";
 import { newId } from "./ids";
+import { isStaffVisibleOrder } from "./pending-order.server";
 import {
   notifyCustomerDomainUpdate,
   notifyCustomerStatusUpdate,
@@ -312,7 +313,7 @@ export async function listAdminOrders(db: Db) {
     .from(pendingOrders)
     .orderBy(desc(pendingOrders.createdAt))
     .all();
-  return orders.map((o) => ({
+  return orders.filter(isStaffVisibleOrder).map((o) => ({
     id: o.id,
     status: o.status,
     email: o.email,

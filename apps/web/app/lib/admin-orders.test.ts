@@ -5,6 +5,7 @@ import {
   canRemindPendingOrder,
   isOrderReminderRateLimited,
   ORDER_REMINDER_RATE_LIMIT_MS,
+  orderDeleteRemovesUploads,
   renderOrderReminderEmail,
 } from "./admin-orders.server";
 import { unpaidOrderResumePath } from "./order-questionnaire";
@@ -25,16 +26,32 @@ describe("unpaid funnel order guards", () => {
     expect(canRemindPendingOrder(order).ok).toBe(true);
   });
 
-  it("blocks delete and remind for paid orders", () => {
+  it("allows delete for paid orders but not reminders", () => {
     const order = {
       status: "paid",
       organisationId: "org_1",
       email: "sam@example.com",
     };
-    expect(canDeletePendingOrder(order).ok).toBe(false);
+    expect(canDeletePendingOrder(order).ok).toBe(true);
+    expect(orderDeleteRemovesUploads(order)).toBe(false);
     const remind = canRemindPendingOrder(order);
     expect(remind.ok).toBe(false);
     if (!remind.ok) expect(remind.error).toMatch(/already paid/i);
+  });
+
+  it("does not delete client files when removing a paid order", () => {
+    expect(
+      orderDeleteRemovesUploads({
+        status: "draft",
+        organisationId: null,
+      }),
+    ).toBe(true);
+    expect(
+      orderDeleteRemovesUploads({
+        status: "paid",
+        organisationId: "org_1",
+      }),
+    ).toBe(false);
   });
 
   it("blocks remind when there is no email yet", () => {

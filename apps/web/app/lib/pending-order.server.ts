@@ -1,3 +1,4 @@
+import { redirect } from "react-router";
 import {
   createDb,
   eq,
@@ -66,7 +67,29 @@ export async function getPendingOrderById(db: Db, id: string) {
   return db.select().from(pendingOrders).where(eq(pendingOrders.id, id)).get();
 }
 
-/** Statuses getOrCreateDraftOrder will refuse, creating a new draft instead. */
+type PendingOrder = NonNullable<
+  Awaited<ReturnType<typeof getPendingOrderById>>
+>;
+
+/** A prospect we can show in Admin → Orders (name + email from the first step). */
+export function orderHasInitialDetails(order: {
+  email?: string | null;
+  fullName?: string | null;
+}): boolean {
+  return Boolean(order.fullName?.trim() && order.email?.includes("@"));
+}
+
+/** Paid rows always list; unpaid drafts only after personal details are saved. */
+export function isStaffVisibleOrder(order: {
+  status: string;
+  email?: string | null;
+  fullName?: string | null;
+}): boolean {
+  if (order.status === "paid") return true;
+  return orderHasInitialDetails(order);
+}
+
+/** Statuses a reminder or resume link must revive so checkout can continue. */
 export function unpaidOrderNeedsRevive(status: string): boolean {
   return status === "expired" || status === "abandoned" || status === "failed";
 }
@@ -86,26 +109,37 @@ export function revivedUnpaidOrderStatus(order: {
   return "draft";
 }
 
-export async function getOrCreateDraftOrder(
+export async function getExistingDraftOrder(
   db: Db,
   request: Request,
-  options?: { forceNew?: boolean },
-): Promise<{ order: NonNullable<Awaited<ReturnType<typeof getPendingOrderById>>>; setCookie?: string }> {
-  if (!options?.forceNew) {
-    const existingToken = readResumeToken(request);
-    if (existingToken) {
-      const existing = await getPendingOrderByResumeToken(db, existingToken);
-      if (
-        existing &&
-        existing.status !== "expired" &&
-        existing.status !== "paid" &&
-        (!existing.expiresAt || existing.expiresAt.getTime() > Date.now())
-      ) {
-        return { order: existing };
-      }
-    }
+): Promise<PendingOrder | null> {
+  const existingToken = readResumeToken(request);
+  if (!existingToken) return null;
+  const existing = await getPendingOrderByResumeToken(db, existingToken);
+  if (
+    existing &&
+    existing.status !== "expired" &&
+    existing.status !== "paid" &&
+    (!existing.expiresAt || existing.expiresAt.getTime() > Date.now())
+  ) {
+    return existing;
   }
+  return null;
+}
 
+/** Later funnel steps: continue a saved order, or send them to enter personal details. */
+export async function requireDraftOrder(
+  db: Db,
+  request: Request,
+): Promise<{ order: PendingOrder }> {
+  const order = await getExistingDraftOrder(db, request);
+  if (!order) throw redirect("/get-started/personal");
+  return { order };
+}
+
+export async function createDraftOrder(
+  db: Db,
+): Promise<{ order: PendingOrder; setCookie: string }> {
   const id = newId("ord");
   const resumeToken = newId("resume");
   const now = new Date();

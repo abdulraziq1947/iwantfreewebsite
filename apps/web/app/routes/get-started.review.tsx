@@ -3,8 +3,8 @@ import { isStripeCheckoutConfigured } from "@iwfw/config";
 import { createDb, eq, pendingOrders } from "@iwfw/db";
 import { getConfig, getEnv } from "../lib/env.server";
 import {
-  getOrCreateDraftOrder,
   orderQuestionnaire,
+  requireDraftOrder,
 } from "../lib/pending-order.server";
 import { createCheckoutForPendingOrder } from "../lib/billing.server";
 import { checkDomainAvailability } from "../lib/domain-lookup.server";
@@ -31,7 +31,7 @@ export function meta(_args: Route.MetaArgs) {
 export async function loader({ request, context }: Route.LoaderArgs) {
   const config = getConfig(context);
   const db = createDb(getEnv(context).DB);
-  const { order } = await getOrCreateDraftOrder(db, request);
+  const { order } = await requireDraftOrder(db, request);
   const q = orderQuestionnaire(order);
 
   if (!q.contact.email) {
@@ -80,7 +80,7 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 export async function action({ request, context }: Route.ActionArgs) {
   const config = getConfig(context);
   const db = createDb(getEnv(context).DB);
-  const { order } = await getOrCreateDraftOrder(db, request);
+  const { order } = await requireDraftOrder(db, request);
   const form = await request.formData();
   const termsAccepted = form.get("termsAccepted") === "on";
   const marketingOptIn = form.get("marketingOptIn") === "on";

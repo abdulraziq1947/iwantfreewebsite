@@ -4,6 +4,10 @@ import {
   parseQuestionnaire,
   validateQuestionnaireStep,
 } from "./order-questionnaire";
+import {
+  isStaffVisibleOrder,
+  orderHasInitialDetails,
+} from "./pending-order.server";
 
 describe("order questionnaire", () => {
   it("requires contact fields on personal step", () => {
@@ -41,6 +45,47 @@ describe("order questionnaire", () => {
     data.business.tradingName = "Ada Analytical";
     const parsed = parseQuestionnaire(JSON.stringify(data));
     expect(parsed.business.tradingName).toBe("Ada Analytical");
+  });
+});
+
+describe("when a pending order is listed", () => {
+  it("does not treat an empty funnel visit as an order", () => {
+    expect(
+      orderHasInitialDetails({ email: null, fullName: null }),
+    ).toBe(false);
+    expect(
+      isStaffVisibleOrder({
+        status: "draft",
+        email: null,
+        fullName: null,
+      }),
+    ).toBe(false);
+  });
+
+  it("lists drafts after the customer saved name and email", () => {
+    expect(
+      orderHasInitialDetails({
+        email: "ada@example.com",
+        fullName: "Ada Lovelace",
+      }),
+    ).toBe(true);
+    expect(
+      isStaffVisibleOrder({
+        status: "draft",
+        email: "ada@example.com",
+        fullName: "Ada Lovelace",
+      }),
+    ).toBe(true);
+  });
+
+  it("always lists paid orders", () => {
+    expect(
+      isStaffVisibleOrder({
+        status: "paid",
+        email: null,
+        fullName: null,
+      }),
+    ).toBe(true);
   });
 });
 

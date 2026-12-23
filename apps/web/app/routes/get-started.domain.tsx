@@ -1,10 +1,9 @@
 import { Form, Link, redirect, useNavigation } from "react-router";
-import { data } from "react-router";
 import { createDb, eq, pendingOrders } from "@iwfw/db";
 import { getEnv } from "../lib/env.server";
 import {
-  getOrCreateDraftOrder,
   orderQuestionnaire,
+  requireDraftOrder,
 } from "../lib/pending-order.server";
 import {
   checkDomainAvailability,
@@ -28,7 +27,7 @@ export function meta(_args: Route.MetaArgs) {
 
 export async function loader({ request, context }: Route.LoaderArgs) {
   const db = createDb(getEnv(context).DB);
-  const { order, setCookie } = await getOrCreateDraftOrder(db, request);
+  const { order } = await requireDraftOrder(db, request);
   const q = orderQuestionnaire(order);
   if (!q.contact.email) {
     throw redirect("/get-started/personal");
@@ -36,21 +35,18 @@ export async function loader({ request, context }: Route.LoaderArgs) {
   if (!q.business.tradingName) {
     throw redirect("/get-started/business");
   }
-  return data(
-    {
-      domainMode: order.domainMode || "new",
-      domainName: order.domainName || "",
-      acknowledged: Boolean(order.domainAcknowledged),
-      tradingName: order.tradingName || q.business.tradingName,
-      disclaimer: DOMAIN_DISCLAIMER,
-    },
-    setCookie ? { headers: { "Set-Cookie": setCookie } } : undefined,
-  );
+  return {
+    domainMode: order.domainMode || "new",
+    domainName: order.domainName || "",
+    acknowledged: Boolean(order.domainAcknowledged),
+    tradingName: order.tradingName || q.business.tradingName,
+    disclaimer: DOMAIN_DISCLAIMER,
+  };
 }
 
 export async function action({ request, context }: Route.ActionArgs) {
   const db = createDb(getEnv(context).DB);
-  const { order } = await getOrCreateDraftOrder(db, request);
+  const { order } = await requireDraftOrder(db, request);
   const form = await request.formData();
   const intent = String(form.get("intent") ?? "save");
 
